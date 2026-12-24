@@ -14,7 +14,7 @@ Resets in  2d 23h (Sun 13:50)
 Changed    12m ago
 ```
 
-The bar is green if the week lasts until the reset, and red if you're on track to run out before it.
+The bar is green if the week lasts until the reset, and red if you're on track to run out before it. If your plan has a 5-hour limit, that one shows below the week in the same way.
 
 **For Claude:** `claude-meter -n` prints numbers only, once, so reading it costs very few tokens.
 
@@ -23,6 +23,8 @@ The bar is green if the week lasts until the reset, and red if you're on track t
 ```
 
 That's the percent used, the minutes until it's full, and the minutes until the reset. The second one is `-` if the week resets first. `- - 0` means the week has reset and the new percent comes with your next reply.
+
+If your plan has a 5-hour limit, the same three numbers for that one follow on the same line: `62 1848 4310 40 - 180`.
 
 Already using it? See [Update](#update).
 
@@ -33,7 +35,7 @@ Paste this into Claude Code. It installs the program and the skill:
 ```text
 Install claude-meter from https://github.com/TheDyXer/claude-meter for me. If CLAUDE_CONFIG_DIR is set, use that folder wherever this says ~/.claude (which is %USERPROFILE%\.claude on Windows).
 
-1. claude-meter reads a file that the claude-statusline status line writes (1.1.0 or newer), so check "statusLine" in ~/.claude/settings.json first:
+1. claude-meter reads a file that the claude-statusline status line writes (1.2.0 or newer), so check "statusLine" in ~/.claude/settings.json first:
    - It runs claude-statusline: run that program with "update".
    - It runs statusline.py or statusline.ps1 from claude-statusline: follow the update prompt for the scripts in https://raw.githubusercontent.com/TheDyXer/claude-statusline/main/README.md
    - There is no status line: follow the install prompt in that same README.
@@ -45,6 +47,11 @@ Install claude-meter from https://github.com/TheDyXer/claude-meter for me. If CL
 3. Install the skill, so you read my usage instead of guessing it: download https://raw.githubusercontent.com/TheDyXer/claude-meter/main/skills/claude-meter/SKILL.md and save it as ~/.claude/skills/claude-meter/SKILL.md. Read it before saving: it should only tell you to run "claude-meter -n" and what the numbers mean.
 4. If that bin folder isn't on my PATH, ask me before adding it.
 5. Run claude-meter -n by its full path and tell me what the numbers mean. "No weekly number" is normal if the status line is new: the number comes with my next message.
+6. Tell me if my plan has a 5-hour limit. Six numbers mean it has one. If you get three numbers or none, you can't tell yet, so ask me "Which Claude plan are you on? It decides if you have a 5-hour limit." and let me choose from these three, with these descriptions:
+   - Pro: "Has a 5-hour limit and a weekly limit"
+   - Max: "Has a 5-hour limit and a weekly limit"
+   - Ultra: "No 5-hour limit on verified accounts, only a weekly limit"
+   Then tell me what to expect: six numbers from a later reply on, or three for good. Don't take the plan from "claude auth status", because it can be wrong. My answer changes no settings: claude-meter shows the 5-hour limit by itself when there is one.
 ```
 
 Then ask Claude something like "how much of my week is left?", or open `claude-meter` in a second terminal.
@@ -91,20 +98,21 @@ Update claude-meter from https://github.com/TheDyXer/claude-meter for me. If CLA
    - Linux: claude-meter-linux-x86_64 or claude-meter-linux-aarch64
 3. If it's identical to my copy, the program is up to date. Otherwise run the new file with -n to check that it starts (numbers or "No weekly number" are both fine). Then rename my copy to claude-meter.old (claude-meter.old.exe on Windows), which also works while it's open, and put the new file in its place.
 4. Download https://raw.githubusercontent.com/TheDyXer/claude-meter/main/skills/claude-meter/SKILL.md and compare it with ~/.claude/skills/claude-meter/SKILL.md. If they differ, tell me what changed. If my copy has edits of my own, ask me first. Then replace it, or add it if it's missing.
-5. Run claude-meter -n and tell me what was updated.
+5. If "statusLine" in ~/.claude/settings.json runs claude-statusline, run that program with "update" too: the 5-hour limit needs 1.2.0 or newer.
+6. Run claude-meter -n and tell me what was updated.
 ```
 
 ## Good to know
 
-- **Weekly limit only.** The 5-hour limit is in the [status line](https://github.com/TheDyXer/claude-statusline).
+- **The 5-hour limit is optional.** It shows up by itself if Claude Code reports one for your plan, and only while one is running: after a reset, the next one starts with your next message. Pro and Max plans have it, [verified Ultra accounts don't](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work).
 - **The percent comes from Claude Code**, with each reply in a terminal session on this computer. What you use elsewhere shows up with your next reply here.
-- **"Full in" is an estimate.** It uses your pace over the last 6 hours, or the week's average while there's too little history for that.
-- **Nothing leaves your computer.** It only reads `weekly-usage.txt` in `~/.claude` (or the folder in `CLAUDE_CONFIG_DIR`) and has no network code.
+- **"Full in" is an estimate.** It uses your pace over the last 6 hours (1 hour for the 5-hour limit), or the average since the reset while there's too little history for that.
+- **Nothing leaves your computer.** It only reads `weekly-usage.txt` and `five-hour-usage.txt` in `~/.claude` (or the folder in `CLAUDE_CONFIG_DIR`) and has no network code.
 
 ## Requirements
 
-- A Claude plan with a weekly limit (Pro or Max), and an up-to-date Claude Code.
-- [claude-statusline](https://github.com/TheDyXer/claude-statusline) 1.1.0 or newer as your status line.
+- A Claude plan with a weekly limit (Pro, Max or Ultra), and an up-to-date Claude Code.
+- [claude-statusline](https://github.com/TheDyXer/claude-statusline) 1.1.0 or newer as your status line, or 1.2.0 for the 5-hour limit.
 - Windows, macOS or Linux, on a 64-bit Intel/AMD or ARM processor. The view for you needs a terminal with ANSI colors, such as Windows Terminal.
 
 ## Releasing

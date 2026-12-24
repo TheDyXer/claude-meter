@@ -1,20 +1,38 @@
 //! How much of this week's Claude limit is used, and when it runs out at the current pace.
+//! The same for the 5-hour limit, on plans that have one.
 //! In a terminal it stays open and updates every 3 seconds (Ctrl+C ends it); piped, it prints once.
 //! `-n` prints numbers only, once: percent used, minutes until full, minutes until the reset.
-//! Reads weekly-usage.txt, which claude-statusline 1.1.0+ keeps in Claude Code's config folder:
-//! one line per change, with the time of the reply, percent used and reset time.
+//! Reads the files claude-statusline keeps in Claude Code's config folder, weekly-usage.txt (since
+//! 1.1.0) and five-hour-usage.txt (since 1.2.0): one line per change, with the time of the reply, percent used and reset time.
 
 use std::io::IsTerminal;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread::sleep;
 use std::time::Duration;
 
 use chrono::{Local, TimeZone};
 
-const WEEK: i64 = 7 * 24 * 3600;
-/// The current pace is measured over this long
-const RECENT: i64 = 6 * 3600;
+struct Limit {
+    name: &'static str,
+    file: &'static str,
+    length: i64,
+    /// The current pace is measured over this long
+    recent: i64,
+}
+
+const WEEK: Limit = Limit {
+    name: "Claude week",
+    file: "weekly-usage.txt",
+    length: 7 * 24 * 3600,
+    recent: 6 * 3600,
+};
+const FIVE_HOURS: Limit = Limit {
+    name: "Claude 5 hours",
+    file: "five-hour-usage.txt",
+    length: 5 * 3600,
+    recent: 3600,
+};
 const WIDTH: usize = 28;
 const REFRESH: Duration = Duration::from_secs(3);
 
@@ -34,12 +52,12 @@ fn parse(line: &str) -> Option<Reading> {
     })
 }
 
-/// Seconds until 100%, or None if the week resets first. Uses the pace of the last few hours,
-/// or the week's average until the readings cover that long or show a rise of 3 points (they
+/// Seconds until 100%, or None if the limit resets first. Uses the recent pace, or the average
+/// since the last reset until the readings cover that long or show a rise of 3 points (they
 /// are whole percents, so a smaller rise says little).
 /// shortcut: that average is too low right after Anthropic lowers the usage mid-week; use the
 /// time of the drop if that ever matters.
-fn full_in(readings: &[Reading], now: i64) -> Option<i64> {
+fn full_in(limit: &Limit, readings: &[Reading], now: i64) -> Option<i64> {
     let last = readings.last()?;
     if last.used >= 100.0 {
         return Some(0);
@@ -49,15 +67,15 @@ fn full_in(readings: &[Reading], now: i64) -> Option<i64> {
         .windows(2)
         .rposition(|r| r[1].used < r[0].used - 5.0);
     let readings = &readings[drop.map_or(0, |i| i + 1)..];
-    let start = readings.iter().rfind(|r| r.at <= now - RECENT);
+    let start = readings.iter().rfind(|r| r.at <= now - limit.recent);
     let start = start.unwrap_or(&readings[0]);
     let left = last.resets_at - now;
-    let measured = (now - start.at).min(RECENT);
+    let measured = (now - start.at).min(limit.recent);
     let rise = (last.used - start.used).max(0.0);
-    let per_sec = if measured == RECENT || rise >= 3.0 {
+    let per_sec = if measured == limit.recent || rise >= 3.0 {
         rise / measured.max(1) as f64
     } else {
-        last.used / (WEEK - left).max(1) as f64
+        last.used / (limit.length - left).max(1) as f64
     };
     let secs = (100.0 - last.used) / per_sec;
     (secs < left as f64).then_some(secs.round() as i64)
@@ -77,7 +95,7 @@ fn clock(timestamp: i64) -> String {
     time.map_or("?".into(), |t| t.format("%a %H:%M").to_string())
 }
 
-fn report(readings: &[Reading], now: i64, color: bool) -> Option<String> {
+fn report(limit: &Limit, readings: &[Reading], now: i64, color: bool) -> Option<String> {
     let last = readings.last()?;
     if last.resets_at <= now {
         let when = clock(last.resets_at);
@@ -85,7 +103,7 @@ fn report(readings: &[Reading], now: i64, color: bool) -> Option<String> {
             "Your week reset at {when}.\nThe new number comes with\nyour next Claude Code reply."
         ));
     }
-    let full = full_in(readings, now);
+    let full = full_in(limit, readings, now);
     let (paint, plain) = match (color, full) {
         (false, _) => ("", ""),
         (true, Some(_)) => ("\x1b[31m", "\x1b[0m"),
@@ -110,20 +128,40 @@ fn report(readings: &[Reading], now: i64, color: bool) -> Option<String> {
     Some(format!(
         "{:<24}{paint}{percent:>4}\n{bar}{plain}\n\
          Full in    {full}\nResets in  {resets}\nChanged    {age} ago",
-        "Claude week"
+        limit.name
     ))
 }
 
 /// The short form for Claude to read. "-" is no number: the week resets before it is full,
 /// or it has reset and the new percent isn't known yet.
-fn numbers(readings: &[Reading], now: i64) -> Option<String> {
+fn numbers(limit: &Limit, readings: &[Reading], now: i64) -> Option<String> {
     let last = readings.last()?;
     if last.resets_at <= now {
         return Some("- - 0".into());
     }
-    let full = full_in(readings, now).map_or("-".into(), |secs| (secs / 60).to_string());
+    let full = full_in(limit, readings, now).map_or("-".into(), |secs| (secs / 60).to_string());
     let resets = (last.resets_at - now) / 60;
     Some(format!("{:.0} {full} {resets}", last.used))
+}
+
+/// The week, then the 5-hour limit if one is running. Not every plan has it, and after a reset
+/// the next one only starts with your next message.
+fn show(week: &[Reading], hours: &[Reading], now: i64, short: bool, color: bool) -> Option<String> {
+    let view = |limit, readings| match short {
+        true => numbers(limit, readings, now),
+        false => report(limit, readings, now, color),
+    };
+    let week = view(&WEEK, week)?;
+    if hours.last().is_none_or(|last| last.resets_at <= now) {
+        return Some(week);
+    }
+    let gap = if short { " " } else { "\n\n" };
+    Some(week + gap + &view(&FIVE_HOURS, hours)?)
+}
+
+fn read(path: &Path) -> Vec<Reading> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    text.lines().filter_map(parse).collect()
 }
 
 fn main() -> ExitCode {
@@ -132,24 +170,19 @@ fn main() -> ExitCode {
     let config = config
         .map(PathBuf::from)
         .or_else(|| Some(std::env::home_dir()?.join(".claude")));
-    let path = config.unwrap_or_default().join("weekly-usage.txt");
+    let config = config.unwrap_or_default();
+    let (week, hours) = (config.join(WEEK.file), config.join(FIVE_HOURS.file));
     let live = !short && std::io::stdout().is_terminal();
     let mut shown = String::new();
     loop {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        let readings: Vec<Reading> = text.lines().filter_map(parse).collect();
         let now = Local::now().timestamp();
-        let new = if short {
-            numbers(&readings, now)
-        } else {
-            report(&readings, now, live)
-        };
+        let new = show(&read(&week), &read(&hours), now, short, live);
         // No reading now but one before: the status line is just rewriting the file
         if new.is_none() && shown.is_empty() {
             eprintln!(
                 "No weekly number in {} yet. It comes with your next reply in Claude Code, \
                  if claude-statusline 1.1.0 or newer is your status line.",
-                path.display()
+                week.display()
             );
             return ExitCode::FAILURE;
         }
@@ -186,28 +219,31 @@ mod tests {
     #[test]
     fn week_average_until_there_is_history() {
         // 80% in 5 of 7 days: the other 20% lasts 30 hours
-        assert_eq!(full_in(&[at(1, 80.0, 48)], NOW), Some(30 * H));
+        assert_eq!(full_in(&WEEK, &[at(1, 80.0, 48)], NOW), Some(30 * H));
         // 1% in 2 hours is too little to go by
         assert_eq!(
-            full_in(&[at(2, 79.0, 48), at(0, 80.0, 48)], NOW),
+            full_in(&WEEK, &[at(2, 79.0, 48), at(0, 80.0, 48)], NOW),
             Some(30 * H)
         );
         // 50% in 5 days: the reset comes first
-        assert_eq!(full_in(&[at(1, 50.0, 48)], NOW), None);
+        assert_eq!(full_in(&WEEK, &[at(1, 50.0, 48)], NOW), None);
     }
 
     #[test]
     fn recent_pace_once_there_is_history() {
         // 12% in the last 6 hours, 6% to go
         let busy = [at(20, 60.0, 48), at(7, 82.0, 48), at(1, 94.0, 48)];
-        assert_eq!(full_in(&busy, NOW), Some(3 * H));
+        assert_eq!(full_in(&WEEK, &busy, NOW), Some(3 * H));
         // only 2 hours of readings: 10% in 2 hours, 20% to go
         assert_eq!(
-            full_in(&[at(2, 70.0, 48), at(0, 80.0, 48)], NOW),
+            full_in(&WEEK, &[at(2, 70.0, 48), at(0, 80.0, 48)], NOW),
             Some(4 * H)
         );
         // no rise for 7 hours
-        assert_eq!(full_in(&[at(20, 60.0, 48), at(7, 94.0, 48)], NOW), None);
+        assert_eq!(
+            full_in(&WEEK, &[at(20, 60.0, 48), at(7, 94.0, 48)], NOW),
+            None
+        );
     }
 
     #[test]
@@ -219,18 +255,18 @@ mod tests {
             at(4, 20.0, 48),
             at(0, 60.0, 48),
         ];
-        assert_eq!(full_in(&lowered, NOW), Some(4 * H));
+        assert_eq!(full_in(&WEEK, &lowered, NOW), Some(4 * H));
         // a session reporting late isn't a drop: 8% in 4 hours, 80% to go
         let late = [at(4, 12.0, 48), at(2, 21.0, 48), at(1, 20.0, 48)];
-        assert_eq!(full_in(&late, NOW), Some(40 * H));
+        assert_eq!(full_in(&WEEK, &late, NOW), Some(40 * H));
     }
 
     #[test]
     fn full_empty_and_past_the_reset() {
-        assert_eq!(full_in(&[at(8, 100.0, 48)], NOW), Some(0));
-        assert_eq!(full_in(&[at(0, 0.0, 168)], NOW), None);
-        assert_eq!(report(&[], NOW, false), None);
-        let past = report(&[at(30, 97.0, -1)], NOW, false).unwrap();
+        assert_eq!(full_in(&WEEK, &[at(8, 100.0, 48)], NOW), Some(0));
+        assert_eq!(full_in(&WEEK, &[at(0, 0.0, 168)], NOW), None);
+        assert_eq!(report(&WEEK, &[], NOW, false), None);
+        let past = report(&WEEK, &[at(30, 97.0, -1)], NOW, false).unwrap();
         assert!(past.starts_with("Your week reset at "), "{past}");
     }
 
@@ -242,16 +278,38 @@ mod tests {
 
     #[test]
     fn numbers_only() {
-        let short = |reading| numbers(&[reading], NOW).unwrap();
+        let short = |reading| numbers(&WEEK, &[reading], NOW).unwrap();
         assert_eq!(short(at(1, 80.0, 48)), "80 1800 2880");
         assert_eq!(short(at(1, 50.0, 48)), "50 - 2880");
         assert_eq!(short(at(30, 97.0, -1)), "- - 0");
-        assert_eq!(numbers(&[], NOW), None);
+        assert_eq!(numbers(&WEEK, &[], NOW), None);
+    }
+
+    #[test]
+    fn five_hour_limit_only_while_it_runs() {
+        let min = |ago: i64, used, resets_in: i64| Reading {
+            at: NOW - ago * 60,
+            used,
+            resets_at: NOW + resets_in * 60,
+        };
+        let week = [at(1, 50.0, 48)];
+        let both = |hours: &[Reading]| show(&week, hours, NOW, true, false).unwrap();
+        // 40% in the first 2 of 5 hours: the other 60% lasts 3 hours, just too long
+        assert_eq!(both(&[min(5, 40.0, 180)]), "50 - 2880 40 - 180");
+        // 30% in the last hour, 20% to go
+        let busy = [min(70, 50.0, 100), min(5, 80.0, 100)];
+        assert_eq!(both(&busy), "50 - 2880 80 40 100");
+        // the plan has none, or it has reset
+        assert_eq!(both(&[]), "50 - 2880");
+        assert_eq!(both(&[min(90, 80.0, -1)]), "50 - 2880");
+        let text = show(&week, &busy, NOW, false, false).unwrap();
+        let line = text.lines().nth(6).unwrap();
+        assert_eq!(line, "Claude 5 hours           80%", "{text}");
     }
 
     #[test]
     fn shows_the_lines() {
-        let text = report(&[at(1, 80.0, 48)], NOW, false).unwrap();
+        let text = report(&WEEK, &[at(1, 80.0, 48)], NOW, false).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "Claude week              80%");
         assert_eq!(lines[1], "██████████████████████░░░░░░");

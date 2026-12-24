@@ -1,8 +1,8 @@
 [package]
 name = "claude-meter"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
-description = "Shows how much of your weekly Claude limit is used and when it runs out, for you and for Claude"
+description = "Shows how much of your Claude limits is used and when it runs out, for you and for Claude"
 license = "MIT"
 repository = "https://github.com/TheDyXer/claude-meter"
 
