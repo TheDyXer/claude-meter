@@ -1,0 +1,68 @@
+# Tests and builds it on every system. A version tag (v1.2.3) also publishes a release.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The prompts in README.md download claude-meter-<asset>, so keep these names
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: windows-x86_64.exe }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, asset: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, asset: linux-aarch64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: macos-aarch64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: macos-x86_64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - run: |
+          mkdir dist
+          cp target/${{ matrix.target }}/release/claude-meter${{ runner.os == 'Windows' && '.exe' || '' }} "dist/claude-meter-${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      # The tag and Cargo.toml must name the same version
+      - run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

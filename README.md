@@ -1,0 +1,116 @@
+# claude-meter
+
+Shows how much of your weekly Claude limit is used, when it runs out at your current pace, and when it resets. It has two views: one for you, and a short one for Claude.
+
+Claude Code can't see your usage by itself, so when you ask about it, it guesses. With this and the skill that comes with it, Claude reads the real number.
+
+**For you:** `claude-meter` stays open and updates every 3 seconds (Ctrl+C closes it).
+
+```text
+Claude week              62%
+█████████████████░░░░░░░░░░░
+Full in    ~1d 6h (Fri 20:48)
+Resets in  2d 23h (Sun 13:50)
+Changed    12m ago
+```
+
+The bar is green if the week lasts until the reset, and red if you're on track to run out before it.
+
+**For Claude:** `claude-meter -n` prints numbers only, once, so reading it costs very few tokens.
+
+```text
+62 1848 4310
+```
+
+That's the percent used, the minutes until it's full, and the minutes until the reset. The second one is `-` if the week resets first. `- - 0` means the week has reset and the new percent comes with your next reply.
+
+Already using it? See [Update](#update).
+
+## Install
+
+Paste this into Claude Code. It installs the program and the skill:
+
+```text
+Install claude-meter from https://github.com/TheDyXer/claude-meter for me. If CLAUDE_CONFIG_DIR is set, use that folder wherever this says ~/.claude (which is %USERPROFILE%\.claude on Windows).
+
+1. claude-meter reads a file that the claude-statusline status line writes (1.1.0 or newer), so check "statusLine" in ~/.claude/settings.json first:
+   - It runs claude-statusline: run that program with "update".
+   - It runs statusline.py or statusline.ps1 from claude-statusline: follow the update prompt for the scripts in https://raw.githubusercontent.com/TheDyXer/claude-statusline/main/README.md
+   - There is no status line: follow the install prompt in that same README.
+   - It runs something else: ask me before replacing it. Without claude-statusline, claude-meter has no number to show.
+2. Download the file for this machine from https://github.com/TheDyXer/claude-meter/releases/latest/download/ into ~/.local/bin (%USERPROFILE%\.local\bin on Windows). Save it as claude-meter (claude-meter.exe on Windows), and make it executable on macOS and Linux.
+   - Windows: claude-meter-windows-x86_64.exe
+   - macOS: claude-meter-macos-aarch64 (Apple silicon) or claude-meter-macos-x86_64 (Intel)
+   - Linux: claude-meter-linux-x86_64 or claude-meter-linux-aarch64
+3. Install the skill, so you read my usage instead of guessing it: download https://raw.githubusercontent.com/TheDyXer/claude-meter/main/skills/claude-meter/SKILL.md and save it as ~/.claude/skills/claude-meter/SKILL.md. Read it before saving: it should only tell you to run "claude-meter -n" and what the numbers mean.
+4. If that bin folder isn't on my PATH, ask me before adding it.
+5. Run claude-meter -n by its full path and tell me what the numbers mean. "No weekly number" is normal if the status line is new: the number comes with my next message.
+```
+
+Then ask Claude something like "how much of my week is left?", or open `claude-meter` in a second terminal.
+
+<details>
+<summary>Install by hand instead</summary>
+
+Set up [claude-statusline](https://github.com/TheDyXer/claude-statusline#install) first, then:
+
+**macOS / Linux**
+
+```sh
+os=$(uname -s | sed 's/Darwin/macos/; s/Linux/linux/')
+arch=$(uname -m | sed 's/arm64/aarch64/')
+mkdir -p ~/.local/bin ~/.claude/skills/claude-meter
+curl -fsSL "https://github.com/TheDyXer/claude-meter/releases/latest/download/claude-meter-$os-$arch" -o ~/.local/bin/claude-meter
+chmod +x ~/.local/bin/claude-meter
+curl -fsSL https://raw.githubusercontent.com/TheDyXer/claude-meter/main/skills/claude-meter/SKILL.md -o ~/.claude/skills/claude-meter/SKILL.md
+```
+
+**Windows** (PowerShell)
+
+```powershell
+mkdir -Force "$HOME\.local\bin", "$HOME\.claude\skills\claude-meter" | Out-Null
+curl.exe -fsSL https://github.com/TheDyXer/claude-meter/releases/latest/download/claude-meter-windows-x86_64.exe -o "$HOME\.local\bin\claude-meter.exe"
+curl.exe -fsSL https://raw.githubusercontent.com/TheDyXer/claude-meter/main/skills/claude-meter/SKILL.md -o "$HOME\.claude\skills\claude-meter\SKILL.md"
+```
+
+**From source:** with [Rust](https://rustup.rs) installed, `cargo install --locked --git https://github.com/TheDyXer/claude-meter` puts the program in `~/.cargo/bin`. The skill is a separate download, as above.
+
+</details>
+
+## Update
+
+Paste this into Claude Code. It updates the program and the skill:
+
+```text
+Update claude-meter from https://github.com/TheDyXer/claude-meter for me. If CLAUDE_CONFIG_DIR is set, use that folder wherever this says ~/.claude (which is %USERPROFILE%\.claude on Windows).
+
+1. Find my copy: look on my PATH, then in ~/.local/bin. If there is none, stop and tell me to use the install prompt.
+2. Download the latest file for this machine from https://github.com/TheDyXer/claude-meter/releases/latest/download/ into a temporary folder, and make it executable on macOS and Linux.
+   - Windows: claude-meter-windows-x86_64.exe
+   - macOS: claude-meter-macos-aarch64 (Apple silicon) or claude-meter-macos-x86_64 (Intel)
+   - Linux: claude-meter-linux-x86_64 or claude-meter-linux-aarch64
+3. If it's identical to my copy, the program is up to date. Otherwise run the new file with -n to check that it starts (numbers or "No weekly number" are both fine). Then rename my copy to claude-meter.old (claude-meter.old.exe on Windows), which also works while it's open, and put the new file in its place.
+4. Download https://raw.githubusercontent.com/TheDyXer/claude-meter/main/skills/claude-meter/SKILL.md and compare it with ~/.claude/skills/claude-meter/SKILL.md. If they differ, tell me what changed. If my copy has edits of my own, ask me first. Then replace it, or add it if it's missing.
+5. Run claude-meter -n and tell me what was updated.
+```
+
+## Good to know
+
+- **Weekly limit only.** The 5-hour limit is in the [status line](https://github.com/TheDyXer/claude-statusline).
+- **The percent comes from Claude Code**, with each reply in a terminal session on this computer. What you use elsewhere shows up with your next reply here.
+- **"Full in" is an estimate.** It uses your pace over the last 6 hours, or the week's average while there's too little history for that.
+- **Nothing leaves your computer.** It only reads `weekly-usage.txt` in `~/.claude` (or the folder in `CLAUDE_CONFIG_DIR`) and has no network code.
+
+## Requirements
+
+- A Claude plan with a weekly limit (Pro or Max), and an up-to-date Claude Code.
+- [claude-statusline](https://github.com/TheDyXer/claude-statusline) 1.1.0 or newer as your status line.
+- Windows, macOS or Linux, on a 64-bit Intel/AMD or ARM processor. The view for you needs a terminal with ANSI colors, such as Windows Terminal.
+
+## Releasing
+
+Change `version` in `Cargo.toml`, then push a tag with the same number, like `v1.0.1`. GitHub Actions tests and builds it for every system.
+
+## License
+
+[MIT](LICENSE). This is not affiliated with Anthropic.
