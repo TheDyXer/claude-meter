@@ -26,6 +26,8 @@ That's the percent used, the minutes until it's full, and the minutes until the 
 
 If your plan has a 5-hour limit, the same three numbers for that one follow on the same line: `62 1848 4310 40 - 180`.
 
+**Fable's own weekly limit:** some plans have one. Add `-f` to either view to see it too, as in `claude-meter -f` or `claude-meter -n -f`. Its three numbers always come last, or `- - -` if there are none. This takes a few seconds, because Claude Code has to be asked for it, but it uses no tokens.
+
 Already using it? See [Update](#update).
 
 ## Install
@@ -44,14 +46,14 @@ Install claude-meter from https://github.com/TheDyXer/claude-meter for me. If CL
    - Windows: claude-meter-windows-x86_64.exe
    - macOS: claude-meter-macos-aarch64 (Apple silicon) or claude-meter-macos-x86_64 (Intel)
    - Linux: claude-meter-linux-x86_64 or claude-meter-linux-aarch64
-3. Install the skill, so you read my usage instead of guessing it: download https://raw.githubusercontent.com/TheDyXer/claude-meter/main/skills/claude-meter/SKILL.md and save it as ~/.claude/skills/claude-meter/SKILL.md. Read it before saving: it should only tell you to run "claude-meter -n" and what the numbers mean.
+3. Install the skill, so you read my usage instead of guessing it: download https://raw.githubusercontent.com/TheDyXer/claude-meter/main/skills/claude-meter/SKILL.md and save it as ~/.claude/skills/claude-meter/SKILL.md. Read it before saving: it should only tell you to run claude-meter and what its numbers mean.
 4. If that bin folder isn't on my PATH, ask me before adding it.
 5. Run claude-meter -n by its full path and tell me what the numbers mean. "No weekly number" is normal if the status line is new: the number comes with my next message.
-6. Tell me if my plan has a 5-hour limit. Six numbers mean it has one. If you get three numbers or none, you can't tell yet, so ask me "Which Claude plan are you on? It decides if you have a 5-hour limit." and let me choose from these three, with these descriptions:
+6. Tell me if my plan has a 5-hour limit. Run claude -p "/usage" to find out, which uses no tokens (in Git Bash on Windows, put MSYS_NO_PATHCONV=1 in front of it). A "Current session" line means it has one, only "Current week" lines mean it doesn't. If it shows neither, ask me "Which Claude plan are you on? It decides if you have a 5-hour limit." and let me choose from these three, with these descriptions:
    - Pro: "Has a 5-hour limit and a weekly limit"
    - Max: "Has a 5-hour limit and a weekly limit"
    - Ultra: "No 5-hour limit on verified accounts, only a weekly limit"
-   Then tell me what to expect: six numbers from a later reply on, or three for good. Don't take the plan from "claude auth status", because it can be wrong. My answer changes no settings: claude-meter shows the 5-hour limit by itself when there is one.
+   Then tell me what to expect from claude-meter -n: six numbers from a later reply on, or three for good. Don't take the plan from "claude auth status", because it can be wrong. My answer changes no settings: claude-meter shows the 5-hour limit by itself when there is one.
 ```
 
 Then ask Claude something like "how much of my week is left?", or open `claude-meter` in a second terminal.
@@ -107,12 +109,13 @@ Update claude-meter from https://github.com/TheDyXer/claude-meter for me. If CLA
 - **The 5-hour limit is optional.** It shows up by itself if Claude Code reports one for your plan, and only while one is running: after a reset, the next one starts with your next message. Pro and Max plans have it, [verified Ultra accounts don't](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work).
 - **The percent comes from Claude Code**, with each reply in a terminal session on this computer. What you use elsewhere shows up with your next reply here.
 - **"Full in" is an estimate.** It uses your pace over the last 6 hours (1 hour for the 5-hour limit), or the average since the reset while there's too little history for that.
-- **Nothing leaves your computer.** It only reads `weekly-usage.txt` and `five-hour-usage.txt` in `~/.claude` (or the folder in `CLAUDE_CONFIG_DIR`) and has no network code.
+- **Nothing leaves your computer.** It only reads `weekly-usage.txt` and `five-hour-usage.txt` in `~/.claude` (or the folder in `CLAUDE_CONFIG_DIR`) and has no network code. With `-f` it also runs `claude -p "/usage"`, and Claude Code then asks Anthropic for your usage, the same as when you type `/usage`. While `claude-meter -f` stays open, it does that every 10 minutes.
 
 ## Requirements
 
 - A Claude plan with a weekly limit (Pro, Max or Ultra), and an up-to-date Claude Code.
 - [claude-statusline](https://github.com/TheDyXer/claude-statusline) 1.1.0 or newer as your status line, or 1.2.0 for the 5-hour limit.
+- For `-f`: `claude` on your PATH.
 - Windows, macOS or Linux, on a 64-bit Intel/AMD or ARM processor. The view for you needs a terminal with ANSI colors, such as Windows Terminal.
 
 ## Releasing

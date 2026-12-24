@@ -2,20 +2,20 @@
 //! The same for the 5-hour limit, on plans that have one.
 //! In a terminal it stays open and updates every 3 seconds (Ctrl+C ends it); piped, it prints once.
 //! `-n` prints numbers only, once: percent used, minutes until full, minutes until the reset.
+//! `-f` adds Fable's own weekly limit, which takes a few seconds: Claude Code has to be asked for it.
 //! Reads the files claude-statusline keeps in Claude Code's config folder, weekly-usage.txt (since
 //! 1.1.0) and five-hour-usage.txt (since 1.2.0): one line per change, with the time of the reply, percent used and reset time.
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::thread::sleep;
 use std::time::Duration;
 
-use chrono::{Local, TimeZone};
+use chrono::{Datelike, Local, NaiveDateTime, TimeZone};
 
 struct Limit {
     name: &'static str,
-    file: &'static str,
     length: i64,
     /// The current pace is measured over this long
     recent: i64,
@@ -23,18 +23,22 @@ struct Limit {
 
 const WEEK: Limit = Limit {
     name: "Claude week",
-    file: "weekly-usage.txt",
     length: 7 * 24 * 3600,
     recent: 6 * 3600,
 };
 const FIVE_HOURS: Limit = Limit {
     name: "Claude 5 hours",
-    file: "five-hour-usage.txt",
     length: 5 * 3600,
     recent: 3600,
 };
+const FABLE: Limit = Limit {
+    name: "Claude Fable week",
+    ..WEEK
+};
 const WIDTH: usize = 28;
 const REFRESH: Duration = Duration::from_secs(3);
+/// Seconds between two questions about Fable while the view stays open
+const FABLE_REFRESH: i64 = 600;
 
 #[derive(Debug, PartialEq)]
 struct Reading {
@@ -145,18 +149,94 @@ fn numbers(limit: &Limit, readings: &[Reading], now: i64) -> Option<String> {
 }
 
 /// The week, then the 5-hour limit if one is running. Not every plan has it, and after a reset
-/// the next one only starts with your next message.
-fn show(week: &[Reading], hours: &[Reading], now: i64, short: bool, color: bool) -> Option<String> {
+/// the next one only starts with your next message. Fable comes last, if it was asked for.
+fn show(
+    week: &[Reading],
+    hours: &[Reading],
+    fable: Option<&[Reading]>,
+    now: i64,
+    short: bool,
+    color: bool,
+) -> Option<String> {
     let view = |limit, readings| match short {
         true => numbers(limit, readings, now),
         false => report(limit, readings, now, color),
     };
-    let week = view(&WEEK, week)?;
-    if hours.last().is_none_or(|last| last.resets_at <= now) {
-        return Some(week);
+    let mut parts = vec![view(&WEEK, week)?];
+    if hours.last().is_some_and(|last| last.resets_at > now) {
+        parts.extend(view(&FIVE_HOURS, hours));
     }
-    let gap = if short { " " } else { "\n\n" };
-    Some(week + gap + &view(&FIVE_HOURS, hours)?)
+    if let Some(fable) = fable {
+        let none = match short {
+            true => "- - -",
+            false => "Claude Code shows no separate Fable limit.",
+        };
+        parts.push(view(&FABLE, fable).unwrap_or(none.into()));
+    }
+    Some(parts.join(if short { " " } else { "\n\n" }))
+}
+
+/// Claude Code doesn't give this limit to status lines, but `/usage` prints it, without using
+/// tokens. Hooks and MCP servers would only slow it down.
+fn ask_fable(now: i64) -> Option<Reading> {
+    let home = std::env::home_dir()?;
+    // On Windows, npm installs claude.cmd
+    let mut claude = ["claude", "claude.cmd"].iter().find_map(|name| {
+        Command::new(name)
+            .args(["-p", "/usage", "--strict-mcp-config"])
+            .args(["--no-session-persistence", "--settings"])
+            .arg(r#"{"disableAllHooks":true}"#)
+            // not in whatever project this runs in: that could bring its own settings
+            .current_dir(&home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()
+    })?;
+    // About 2 KB of output, so it fits in the pipe while this waits up to 30 seconds
+    for _ in 0..300 {
+        if claude.try_wait().ok()?.is_some() {
+            let mut text = String::new();
+            claude.stdout.take()?.read_to_string(&mut text).ok()?;
+            return parse_fable(&text, now);
+        }
+        sleep(Duration::from_millis(100));
+    }
+    let _ = claude.kill();
+    None
+}
+
+fn parse_fable(text: &str, now: i64) -> Option<Reading> {
+    let mut lines = text.lines();
+    let line = lines.find_map(|line| line.strip_prefix("Current week (Fable): "))?;
+    let (used, rest) = line.split_once("% used")?;
+    Some(Reading {
+        at: now,
+        used: used.parse().ok()?,
+        resets_at: reset_time(rest.split_once("resets ")?.1, now)?,
+    })
+}
+
+/// "Dec 25, 6am (Europe/Budapest)", with minutes and a year only when they're needed
+fn reset_time(text: &str, now: i64) -> Option<i64> {
+    let (date, time) = text.split(" (").next()?.rsplit_once(", ")?;
+    let time = match time.contains(':') {
+        true => time.into(),
+        false => time.replace("am", ":00am").replace("pm", ":00pm"),
+    };
+    let year = Local.timestamp_opt(now, 0).single()?.year();
+    let dates = [
+        date.into(),
+        format!("{date}, {year}"),
+        format!("{date}, {}", year + 1),
+    ];
+    dates.iter().find_map(|date| {
+        let local =
+            NaiveDateTime::parse_from_str(&format!("{date}, {time}"), "%b %d, %Y, %I:%M%P").ok()?;
+        let resets_at = Local.from_local_datetime(&local).earliest()?.timestamp();
+        (resets_at > now).then_some(resets_at)
+    })
 }
 
 fn read(path: &Path) -> Vec<Reading> {
@@ -165,18 +245,39 @@ fn read(path: &Path) -> Vec<Reading> {
 }
 
 fn main() -> ExitCode {
-    let short = std::env::args().nth(1).as_deref() == Some("-n");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |flag| args.iter().any(|arg| arg == flag);
+    let (short, with_fable) = (has("-n"), has("-f"));
     let config = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty());
     let config = config
         .map(PathBuf::from)
         .or_else(|| Some(std::env::home_dir()?.join(".claude")));
     let config = config.unwrap_or_default();
-    let (week, hours) = (config.join(WEEK.file), config.join(FIVE_HOURS.file));
+    let week = config.join("weekly-usage.txt");
+    let hours = config.join("five-hour-usage.txt");
+    let mut fable: Option<Vec<Reading>> = None;
+    let mut asked_at = 0;
     let live = !short && std::io::stdout().is_terminal();
     let mut shown = String::new();
     loop {
         let now = Local::now().timestamp();
-        let new = show(&read(&week), &read(&hours), now, short, live);
+        // The view that stays open shows the rest first
+        if with_fable && now - asked_at >= FABLE_REFRESH && (!live || !shown.is_empty()) {
+            asked_at = now;
+            let answer = ask_fable(now);
+            // No answer now but one before: keep that one
+            if answer.is_some() || fable.is_none() {
+                fable = Some(answer.into_iter().collect());
+            }
+        }
+        let new = show(
+            &read(&week),
+            &read(&hours),
+            fable.as_deref(),
+            now,
+            short,
+            live,
+        );
         // No reading now but one before: the status line is just rewriting the file
         if new.is_none() && shown.is_empty() {
             eprintln!(
@@ -293,7 +394,7 @@ mod tests {
             resets_at: NOW + resets_in * 60,
         };
         let week = [at(1, 50.0, 48)];
-        let both = |hours: &[Reading]| show(&week, hours, NOW, true, false).unwrap();
+        let both = |hours: &[Reading]| show(&week, hours, None, NOW, true, false).unwrap();
         // 40% in the first 2 of 5 hours: the other 60% lasts 3 hours, just too long
         assert_eq!(both(&[min(5, 40.0, 180)]), "50 - 2880 40 - 180");
         // 30% in the last hour, 20% to go
@@ -302,9 +403,39 @@ mod tests {
         // the plan has none, or it has reset
         assert_eq!(both(&[]), "50 - 2880");
         assert_eq!(both(&[min(90, 80.0, -1)]), "50 - 2880");
-        let text = show(&week, &busy, NOW, false, false).unwrap();
+        let text = show(&week, &busy, None, NOW, false, false).unwrap();
         let line = text.lines().nth(6).unwrap();
         assert_eq!(line, "Claude 5 hours           80%", "{text}");
+    }
+
+    #[test]
+    fn fable_from_the_usage_command() {
+        let local = |y, mo, d, h, mi| {
+            let time = Local.with_ymd_and_hms(y, mo, d, h, mi, 0);
+            time.unwrap().timestamp()
+        };
+        let now = local(2026, 12, 24, 14, 24);
+        let text = "Current week (all models): 96% used · day 7 of 7 · resets Dec 25, 6am (Europe/Budapest)\n\
+                    Current week (Fable): 12% used · resets Dec 25, 6am (Europe/Budapest)\n";
+        let fable = parse_fable(text, now).unwrap();
+        assert_eq!((fable.at, fable.used), (now, 12.0));
+        assert_eq!(fable.resets_at, local(2026, 12, 25, 6, 0));
+        assert_eq!(
+            parse_fable("Current week (all models): 96% used", now),
+            None
+        );
+
+        let next = local(2027, 1, 2, 18, 30);
+        assert_eq!(reset_time("Jan 2, 6:30pm (UTC)", now), Some(next));
+        assert_eq!(reset_time("Jan 2, 2027, 6:30pm (UTC)", now), Some(next));
+        assert_eq!(reset_time("soon", now), None);
+
+        // always the last three numbers, also when there's no answer
+        let week = [at(1, 50.0, 48)];
+        let short = |fable: Option<&[Reading]>| show(&week, &[], fable, NOW, true, false).unwrap();
+        assert_eq!(short(Some(&[at(0, 0.0, 48)])), "50 - 2880 0 - 2880");
+        assert_eq!(short(Some(&[])), "50 - 2880 - - -");
+        assert_eq!(short(None), "50 - 2880");
     }
 
     #[test]
