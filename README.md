@@ -38,13 +38,13 @@ Paste this into Claude Code. It installs the program and the skill:
 Install claude-meter from https://github.com/TheDyXer/claude-meter for me. If CLAUDE_CONFIG_DIR is set, use that folder wherever this says ~/.claude (which is %USERPROFILE%\.claude on Windows).
 
 1. claude-meter reads my usage from files that a status line saves, so check "statusLine" in ~/.claude/settings.json first:
-   - It runs claude-statusline: run that program with "update".
+   - It runs claude-statusline, or my own script that does: run claude-statusline with "update".
    - It runs statusline.py or statusline.ps1 from claude-statusline: follow the update prompt for the scripts in https://raw.githubusercontent.com/TheDyXer/claude-statusline/main/README.md
    - It runs something else, or there is no status line: give me the link https://github.com/TheDyXer/claude-statusline, ask me "Do you want to use claude-statusline from TheDyXer as your status line?" and let me choose from these two, with these descriptions:
      - Yes: "Shows your model, context and limits, and saves your usage for claude-meter. Replaces the status line you have now"
-     - No: "Keeps your own. If it's a script, I add the part that saves your usage"
+     - No: "Keeps your own. If it's a script, I add a line that runs claude-statusline in the background, only to save your usage"
    If I say yes, follow the install prompt in that same README.
-   If I say no and my status line is a script, make it save my usage too: port save_limit, what it needs, and its two calls at the end of main from https://raw.githubusercontent.com/TheDyXer/claude-statusline/main/statusline.py to the language of my script. It runs after the line is printed, and what my status line shows stays the same. Back up the script and show me the change before saving it. Then test it with CLAUDE_CONFIG_DIR set to an empty temporary folder, so the test numbers don't end up in my real files: pipe in {"rate_limits":{"seven_day":{"used_percentage":12,"resets_at":<unix time in 3 days>}},"prompt_cache":{"ttl":"1h","expires_at":<unix time in 1 hour>}} and check that claude-meter -n (from step 2) starts with 12 there.
+   If I say no and my status line is a script, make it save my usage too. Download the claude-statusline program as in step 2 of that install prompt, but leave "statusLine" in settings.json as it is. Then make my script pass the JSON it gets on stdin to that program too, after printing its own line, and throw away what the program prints. What my status line shows stays the same, also if that program fails. Back up the script and show me the change before saving it. Then test it with CLAUDE_CONFIG_DIR set to an empty temporary folder, so the test numbers don't end up in my real files: pipe in {"rate_limits":{"seven_day":{"used_percentage":12,"resets_at":<unix time in 3 days>}},"prompt_cache":{"ttl":"1h","expires_at":<unix time in 1 hour>}} and check that claude-meter -n (from step 2) starts with 12 there.
    If I say no and there is no status line, or it's a program you can't edit, change nothing. claude-meter then asks Claude Code for my usage each time, which takes a few seconds and uses no tokens.
 2. Download the file for this machine from https://github.com/TheDyXer/claude-meter/releases/latest/download/ into ~/.local/bin (%USERPROFILE%\.local\bin on Windows). Save it as claude-meter (claude-meter.exe on Windows), and make it executable on macOS and Linux.
    - Windows: claude-meter-windows-x86_64.exe
@@ -104,7 +104,7 @@ Update claude-meter from https://github.com/TheDyXer/claude-meter for me. If CLA
    - Linux: claude-meter-linux-x86_64 or claude-meter-linux-aarch64
 3. If it's identical to my copy, the program is up to date. Otherwise run the new file with -n to check that it starts (numbers or "No weekly number" are both fine). Then rename my copy to claude-meter.old (claude-meter.old.exe on Windows), which also works while it's open, and put the new file in its place.
 4. Download https://raw.githubusercontent.com/TheDyXer/claude-meter/main/skills/claude-meter/SKILL.md and compare it with ~/.claude/skills/claude-meter/SKILL.md. If they differ, tell me what changed. If my copy has edits of my own, ask me first. Then replace it, or add it if it's missing.
-5. If "statusLine" in ~/.claude/settings.json runs claude-statusline, run that program with "update" too: the 5-hour limit needs 1.2.0 or newer.
+5. If "statusLine" in ~/.claude/settings.json runs claude-statusline, or my own script that does, run claude-statusline with "update" too: the 5-hour limit needs 1.2.0 or newer.
 6. Run claude-meter -n and tell me what was updated.
 ```
 
