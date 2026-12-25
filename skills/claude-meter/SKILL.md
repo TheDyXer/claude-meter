@@ -12,6 +12,8 @@ It prints one line, such as `62 1848 4310`:
 2. minutes until 100% at the current pace, or `-` if the week resets first
 3. minutes until the weekly reset
 
+If it takes a few seconds, there are no numbers saved by a status line and it's asking Claude Code. That uses no tokens.
+
 `- - 0` means the week has reset and the new percent comes with the next reply.
 
 Six numbers, such as `62 1848 4310 40 - 180`: the last three are the same for the 5-hour limit. Three numbers mean the plan has none, or none is running right now.
@@ -19,4 +21,4 @@ Six numbers, such as `62 1848 4310 40 - 180`: the last three are the same for th
 Only when Fable's separate weekly limit matters, run `claude-meter -n -f`. It takes a few seconds and uses no tokens. The last three numbers are then Fable's, or `- - -` if the plan has none or it couldn't be read.
 
 - The percent is what Claude Code last reported. The second number is an estimate, so say that when you pass it on.
-- If it prints "No weekly number", say so and don't guess. It needs [claude-statusline](https://github.com/TheDyXer/claude-statusline) 1.1.0 or newer as the status line, and a reply since that was set up.
+- If it prints "No weekly number", say so and don't guess. Either the week just reset and the number comes with the next reply, or `claude` isn't on the PATH.

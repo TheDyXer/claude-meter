@@ -3,6 +3,7 @@
 //! In a terminal it stays open and updates every 3 seconds (Ctrl+C ends it); piped, it prints once.
 //! `-n` prints numbers only, once: percent used, minutes until full, minutes until the reset.
 //! `-f` adds Fable's own weekly limit, which takes a few seconds: Claude Code has to be asked for it.
+//! Without those files (another status line, or none) it asks Claude Code for everything.
 //! Reads the files claude-statusline keeps in Claude Code's config folder, weekly-usage.txt (since
 //! 1.1.0) and five-hour-usage.txt (since 1.2.0): one line per change, with the time of the reply, percent used and reset time.
 
@@ -16,6 +17,8 @@ use chrono::{Datelike, Local, NaiveDateTime, TimeZone};
 
 struct Limit {
     name: &'static str,
+    /// How its line in `/usage` starts
+    usage: &'static str,
     length: i64,
     /// The current pace is measured over this long
     recent: i64,
@@ -23,22 +26,25 @@ struct Limit {
 
 const WEEK: Limit = Limit {
     name: "Claude week",
+    usage: "Current week (all models): ",
     length: 7 * 24 * 3600,
     recent: 6 * 3600,
 };
 const FIVE_HOURS: Limit = Limit {
     name: "Claude 5 hours",
+    usage: "Current session: ",
     length: 5 * 3600,
     recent: 3600,
 };
 const FABLE: Limit = Limit {
     name: "Claude Fable week",
+    usage: "Current week (Fable): ",
     ..WEEK
 };
 const WIDTH: usize = 28;
 const REFRESH: Duration = Duration::from_secs(3);
-/// Seconds between two questions about Fable while the view stays open
-const FABLE_REFRESH: i64 = 600;
+/// Seconds between two `/usage` questions while the view stays open
+const ASK_REFRESH: i64 = 600;
 
 #[derive(Debug, PartialEq)]
 struct Reading {
@@ -176,9 +182,9 @@ fn show(
     Some(parts.join(if short { " " } else { "\n\n" }))
 }
 
-/// Claude Code doesn't give this limit to status lines, but `/usage` prints it, without using
-/// tokens. Hooks and MCP servers would only slow it down.
-fn ask_fable(now: i64) -> Option<Reading> {
+/// `/usage` prints every limit without using tokens, also Fable's, which Claude Code doesn't give
+/// to status lines. Hooks and MCP servers would only slow it down.
+fn ask_usage() -> Option<String> {
     let home = std::env::home_dir()?;
     // On Windows, npm installs claude.cmd
     let mut claude = ["claude", "claude.cmd"].iter().find_map(|name| {
@@ -199,7 +205,7 @@ fn ask_fable(now: i64) -> Option<Reading> {
         if claude.try_wait().ok()?.is_some() {
             let mut text = String::new();
             claude.stdout.take()?.read_to_string(&mut text).ok()?;
-            return parse_fable(&text, now);
+            return Some(text);
         }
         sleep(Duration::from_millis(100));
     }
@@ -207,9 +213,9 @@ fn ask_fable(now: i64) -> Option<Reading> {
     None
 }
 
-fn parse_fable(text: &str, now: i64) -> Option<Reading> {
+fn parse_usage(text: &str, limit: &Limit, now: i64) -> Option<Reading> {
     let mut lines = text.lines();
-    let line = lines.find_map(|line| line.strip_prefix("Current week (Fable): "))?;
+    let line = lines.find_map(|line| line.strip_prefix(limit.usage))?;
     let (used, rest) = line.split_once("% used")?;
     Some(Reading {
         at: now,
@@ -255,34 +261,40 @@ fn main() -> ExitCode {
     let config = config.unwrap_or_default();
     let week = config.join("weekly-usage.txt");
     let hours = config.join("five-hour-usage.txt");
-    let mut fable: Option<Vec<Reading>> = None;
+    let mut has_files = false;
+    let mut usage: [Vec<Reading>; 3] = Default::default();
     let mut asked_at = 0;
     let live = !short && std::io::stdout().is_terminal();
     let mut shown = String::new();
     loop {
         let now = Local::now().timestamp();
-        // The view that stays open shows the rest first
-        if with_fable && now - asked_at >= FABLE_REFRESH && (!live || !shown.is_empty()) {
+        let files = (read(&week), read(&hours));
+        // Once there was a reading, an empty file is just being rewritten
+        has_files |= !files.0.is_empty();
+        // The view that stays open shows what's in the files first
+        let ask = !has_files || with_fable && (!live || !shown.is_empty());
+        if ask && now - asked_at >= ASK_REFRESH {
             asked_at = now;
-            let answer = ask_fable(now);
-            // No answer now but one before: keep that one
-            if answer.is_some() || fable.is_none() {
-                fable = Some(answer.into_iter().collect());
+            let text = ask_usage().unwrap_or_default();
+            for (old, limit) in usage.iter_mut().zip([WEEK, FIVE_HOURS, FABLE]) {
+                // No answer now but one before: keep that one
+                if let Some(new) = parse_usage(&text, &limit, now) {
+                    *old = vec![new];
+                }
             }
         }
-        let new = show(
-            &read(&week),
-            &read(&hours),
-            fable.as_deref(),
-            now,
-            short,
-            live,
-        );
-        // No reading now but one before: the status line is just rewriting the file
+        let [asked_week, asked_hours, fable] = &usage;
+        let (week_now, hours_now) = match has_files {
+            true => (&files.0, &files.1),
+            false => (asked_week, asked_hours),
+        };
+        let fable = (with_fable && asked_at > 0).then_some(fable.as_slice());
+        let new = show(week_now, hours_now, fable, now, short, live);
         if new.is_none() && shown.is_empty() {
             eprintln!(
-                "No weekly number in {} yet. It comes with your next reply in Claude Code, \
-                 if claude-statusline 1.1.0 or newer is your status line.",
+                "No weekly number: {} has none, and Claude Code didn't give one either. If your week \
+                 just reset, it comes with your next reply. If not, check that `claude` is on your \
+                 PATH and that `claude -p \"/usage\"` shows your weekly limit.",
                 week.display()
             );
             return ExitCode::FAILURE;
@@ -409,21 +421,33 @@ mod tests {
     }
 
     #[test]
-    fn fable_from_the_usage_command() {
+    fn limits_from_the_usage_command() {
         let local = |y, mo, d, h, mi| {
             let time = Local.with_ymd_and_hms(y, mo, d, h, mi, 0);
             time.unwrap().timestamp()
         };
         let now = local(2026, 12, 24, 14, 24);
-        let text = "Current week (all models): 96% used · day 7 of 7 · resets Dec 25, 6am (Europe/Budapest)\n\
+        let text = "Current session: 4% used · resets Dec 24, 6:10pm (Europe/Budapest)\n\
+                    Current week (all models): 96% used · day 7 of 7 · resets Dec 25, 6am (Europe/Budapest)\n\
                     Current week (Fable): 12% used · resets Dec 25, 6am (Europe/Budapest)\n";
-        let fable = parse_fable(text, now).unwrap();
-        assert_eq!((fable.at, fable.used), (now, 12.0));
-        assert_eq!(fable.resets_at, local(2026, 12, 25, 6, 0));
+        let reading = |used, resets_at| {
+            Some(Reading {
+                at: now,
+                used,
+                resets_at,
+            })
+        };
+        let week_end = local(2026, 12, 25, 6, 0);
+        assert_eq!(parse_usage(text, &WEEK, now), reading(96.0, week_end));
+        assert_eq!(parse_usage(text, &FABLE, now), reading(12.0, week_end));
         assert_eq!(
-            parse_fable("Current week (all models): 96% used", now),
-            None
+            parse_usage(text, &FIVE_HOURS, now),
+            reading(4.0, local(2026, 12, 24, 18, 10))
         );
+        // no reset time until the first message of a new week, and not every plan has every limit
+        let new_week = "Current week (all models): 0% used";
+        assert_eq!(parse_usage(new_week, &WEEK, now), None);
+        assert_eq!(parse_usage(new_week, &FIVE_HOURS, now), None);
 
         let next = local(2027, 1, 2, 18, 30);
         assert_eq!(reset_time("Jan 2, 6:30pm (UTC)", now), Some(next));
