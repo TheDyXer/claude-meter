@@ -40,7 +40,7 @@ Install claude-meter from https://github.com/TheDyXer/claude-meter for me. If CL
 1. claude-meter reads my usage from files that a status line saves, so check "statusLine" in ~/.claude/settings.json first:
    - It runs claude-statusline: run that program with "update".
    - It runs statusline.py or statusline.ps1 from claude-statusline: follow the update prompt for the scripts in https://raw.githubusercontent.com/TheDyXer/claude-statusline/main/README.md
-   - It runs something else, or there is no status line: give me the link https://github.com/TheDyXer/claude-statusline, ask me "Do you want to use claude-statusline as your status line?" and let me choose from these two, with these descriptions:
+   - It runs something else, or there is no status line: give me the link https://github.com/TheDyXer/claude-statusline, ask me "Do you want to use claude-statusline from TheDyXer as your status line?" and let me choose from these two, with these descriptions:
      - Yes: "Shows your model, context and limits, and saves your usage for claude-meter. Replaces the status line you have now"
      - No: "Keeps your own. If it's a script, I add the part that saves your usage"
    If I say yes, follow the install prompt in that same README.
